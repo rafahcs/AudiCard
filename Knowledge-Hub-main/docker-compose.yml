@@ -1,0 +1,152 @@
+services:
+  db:
+    image: mysql:8.0
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    ports:
+      - "127.0.0.1:${DB_PORT:-3307}:3306"
+    volumes:
+      - mysqldata:/var/lib/mysql
+      - ./docker/mysql/init-test-db.sh:/docker-entrypoint-initdb.d/10-init-test-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u\"$${MYSQL_USER}\" -p\"$${MYSQL_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  api:
+    build:
+      context: .
+      target: dev
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      TEST_DATABASE_URL: ${TEST_DATABASE_URL}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-5}
+      DB_READ_TIMEOUT: ${DB_READ_TIMEOUT:-10}
+      HEALTH_DB_TIMEOUT: ${HEALTH_DB_TIMEOUT:-2}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-480}
+      JWT_ISSUER: ${JWT_ISSUER:-knowledge-hub}
+      ARGON2_TIME_COST: ${ARGON2_TIME_COST:-3}
+      ARGON2_MEMORY_COST_KIB: ${ARGON2_MEMORY_COST_KIB:-65536}
+      ARGON2_PARALLELISM: ${ARGON2_PARALLELISM:-4}
+      CADASTRO_ABERTO: ${CADASTRO_ABERTO:-true}
+      # Busca semantica (fase 7): a API gera so o vetor da consulta, no Ollama local.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+      BUSCA_OLLAMA_TIMEOUT: ${BUSCA_OLLAMA_TIMEOUT:-15}
+      BUSCA_SIMILARIDADE_MINIMA: ${BUSCA_SIMILARIDADE_MINIMA:-0.45}
+      BUSCA_CANDIDATOS: ${BUSCA_CANDIDATOS:-100}
+    # O Docker Desktop ja resolve host.docker.internal; a linha deixa explicito e vale no Linux.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Somente leitura: codigo e testes editados no host valem sem rebuild (o worker nao muda).
+    volumes:
+      - ./knowledge_hub:/app/knowledge_hub:ro
+      - ./knowledge_hub_ui:/app/knowledge_hub_ui:ro
+      - ./tests:/app/tests:ro
+      - ./migrations:/app/migrations:ro
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8010:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  worker:
+    build:
+      context: .
+      target: runtime
+    # Forma exec: o Python e o PID 1 e recebe o SIGTERM.
+    command: ["python", "-m", "knowledge_hub.worker"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-5}
+      DB_READ_TIMEOUT: ${DB_READ_TIMEOUT:-10}
+      WORKER_POLL_INTERVAL: ${WORKER_POLL_INTERVAL:-5}
+      WORKER_HEARTBEAT_MAX_AGE: ${WORKER_HEARTBEAT_MAX_AGE:-90}
+      WORKER_JOB_LEASE: ${WORKER_JOB_LEASE:-600}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+      OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-60}
+      SUGESTOES_SIMILARIDADE_MINIMA: ${SUGESTOES_SIMILARIDADE_MINIMA:-0.62}
+      SUGESTOES_POR_RELATO: ${SUGESTOES_POR_RELATO:-5}
+    # O Docker Desktop ja resolve host.docker.internal; a linha deixa explicito e vale no Linux.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-m", "knowledge_hub.worker.healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  ui:
+    build:
+      context: .
+      dockerfile: docker/ui/Dockerfile
+    # Sem env_file e sem credenciais de banco: a interface so conhece a API.
+    environment:
+      API_BASE_URL: ${UI_API_BASE_URL:-http://api:8000}
+      API_TIMEOUT: ${UI_API_TIMEOUT:-10}
+    restart: unless-stopped
+    # Impede o Streamlit de consultar o IP publico em servico externo (resolve para o proprio container).
+    extra_hosts:
+      - "checkip.amazonaws.com:127.0.0.1"
+    ports:
+      - "127.0.0.1:8511:8501"
+    depends_on:
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Ferramenta sob demanda (nao sobe com `up`): docker compose run --rm migracao importar [--dry-run]
+  # Pastas montadas somente leitura (regra 10). Sem rede de proposito alem do banco.
+  migracao:
+    build:
+      context: .
+      target: runtime
+    profiles: ["ferramentas"]
+    entrypoint: ["python", "-m", "knowledge_hub.modules.migracao.cli"]
+    command: ["--help"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-5}
+      DB_READ_TIMEOUT: ${DB_READ_TIMEOUT:-10}
+      MIGRACAO_FUSO: ${MIGRACAO_FUSO:--03:00}
+    volumes:
+      - ${AUDIO_TRANSCRIBER_REPORTS:-./dados_migracao/reports}:/dados/reports:ro
+      - ./dados_migracao:/dados/mapa:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  mysqldata:
