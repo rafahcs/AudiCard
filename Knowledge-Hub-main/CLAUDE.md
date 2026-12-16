@@ -24,7 +24,7 @@ Monólito modular: `knowledge_hub/core/` (config, db, segurança, política de a
 7. Visibilidade (ADR 0002): `privado` (só o autor), `colecao` (autor + membros das coleções coletivas que contêm o relato), `publico` (todo usuário autenticado). Relatos migrados entram como `privado`.
 8. Uma sugestão pode ser confirmada por qualquer um dos dois autores, desde que enxergue os dois relatos.
 9. O Audio-Transcriber integra-se via API REST com token de API; o autor vem do token.
-10. Os JSON originais (`Downloads/Knowledge-hub-prod/Audio-Transcriber-main/data/reports/*.json`, configurados em `AUDIO_TRANSCRIBER_REPORTS`) são só lidos; nunca alterados nem removidos.
+10. Os JSON originais (`Downloads/AudiCard-prod/AudiCard/Audio-Transcriber-main/data/reports/*.json`, configurados em `AUDIO_TRANSCRIBER_REPORTS`) são só lidos; nunca alterados nem removidos.
 
 ## Segurança
 

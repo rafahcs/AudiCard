@@ -18,30 +18,31 @@ Estado em 2026-12-15. As fases 0 a 10 estão implementadas e aceitas pelo Opus: 
 
 ## Estrutura das pastas
 
+Desde 2026-12-16 os dois projetos ficam no monorepo AudiCard:
+
 ```
-Downloads\Knowledge-hub-prod\
-├── Knowledge-Hub\            repositório rafahcs/Knowledge-Hub (Docker)
-└── Audio-Transcriber-main\   repositório rafahcs/Audio-Transcriber (local, .venv)
+Downloads\AudiCard-prod\AudiCard\
+├── Knowledge-Hub-main\       Knowledge Hub (Docker, projeto Compose "audicard-kh")
+└── Audio-Transcriber-main\   Audio-Transcriber (local, .venv)
 ```
 
-- A cópia do Audio-Transcriber que estava dentro deste repositório saiu dele (commit `5ae4b58`).
-- O Audio-Transcriber ganhou repositório próprio. Os `__pycache__` e o `data/app.log` foram tirados do versionamento (commit `342ef20`).
-- Os JSON originais ficam em `Knowledge-hub-prod\Audio-Transcriber-main\data\reports`, configurados em `AUDIO_TRANSCRIBER_REPORTS` no `.env`. A regra 10 do `CLAUDE.md` já cita esse caminho.
+- Os JSON originais ficam em `Audio-Transcriber-main\data\reports`, configurados em `AUDIO_TRANSCRIBER_REPORTS` no `.env`. A regra 10 do `CLAUDE.md` cita esse caminho. São cópias, com hash e data preservados, dos 25 arquivos de `Downloads\Audio-Transcriber\data\reports`.
+- O `docker-compose.yml` fixa o nome do projeto (`audicard-kh`). Sem isso, outra pasta chamada `Knowledge-Hub-main` reaproveitava imagens antigas (ver `docs/DIAGNOSTICO-2026-12-16.md`). O volume do banco continua sendo `knowledge-hub-main_mysqldata`.
 
 ## Ambiente (restaurado em 2026-12-15)
 
 - **Novo `.env`**, com senhas do MySQL e segredo do JWT gerados aleatoriamente. Ele fica fora do git. **Não apague esse arquivo:** o banco foi criado com essas senhas.
 - **O banco começou vazio.** Os relatos migrados (Ana, Bruno e Carla) e as contas dos roteiros ficaram na instalação antiga. Hoje há só o seu admin.
-- **A pasta `data\reports` do Audio-Transcriber está vazia.** Os 24 JSON fictícios não estão aqui, então a migração da fase 4 não tem o que importar.
+- **Migração dos JSON executada em 2026-12-16, sem mapa de relatores.** Os 25 relatos (Ana 10, Bruno 9, Carla 5 e `adminr5s` 1) foram para o usuário legado como `privado`. Ninguém os vê até serem reatribuídos. O relato enviado pelo Audio-Transcriber no mesmo dia deu `ja_integrado`, sem duplicar. A reexecução deu 25 `sem_mudanca`, com os checksums iguais. O worker indexou os 26 relatos.
+  - Para reatribuir: crie as contas, preencha `dados_migracao/mapa_relatores.json` (formato em `docs/exemplos/`) e rode `docker compose --profile ferramentas run --rm migracao importar --mapa /dados/mapa/mapa_relatores.json`. Depois de reatribuído, o relato não troca mais de dono.
+- **O volume do banco é externo** (`knowledge-hub-main_mysqldata`): nem o `down -v` o apaga. Numa instalação nova, crie-o antes com `docker volume create knowledge-hub-main_mysqldata`.
 - **Ollama 0.40.22 no host**, com `bge-m3` (Knowledge-Hub) e `llama3.2` (Audio-Transcriber). A API alcança o Ollama de dentro do Docker.
-- **O Audio-Transcriber está conectado:**
-  - o token "Audio-Transcriber" pertence à conta Rafael e está gravado no `.env` dele;
-  - testado com `GET /api/v1/usuarios/me`, que respondeu 200.
+- **O Audio-Transcriber foi conectado de novo em 2026-12-16** e já enviou um relato. Ele usa `.venv` com Python 3.12; o 3.15 do sistema não serve. Para reconectar: `.\.venv\Scripts\python.exe scripts\conectar_knowledge_hub.py`.
 
 ## Como subir
 
 1. Abra o Docker Desktop e o Ollama.
-2. Na pasta `Knowledge-Hub`, rode `docker compose up -d`. A interface fica em http://127.0.0.1:8511 e a API em http://127.0.0.1:8010/docs.
+2. Na pasta `Knowledge-Hub-main`, rode `docker compose up -d --build` (o `--build` garante que as imagens tenham o código atual). A interface fica em http://127.0.0.1:8511 e a API em http://127.0.0.1:8010/docs.
 3. Na pasta `Audio-Transcriber-main`, rode `.\scripts\run_dev.ps1`. A interface fica em http://localhost:8501 e a API em http://localhost:8000/docs.
 4. Para desligar o Knowledge-Hub, use `docker compose down`. **Nunca use o `-v`, que apaga o banco.** O Audio-Transcriber desliga fechando as duas janelas dele.
 

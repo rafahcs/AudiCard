@@ -1,3 +1,6 @@
+# Nome fixo: evita colidir com outra copia em pasta de mesmo nome (imagens antigas reaproveitadas).
+name: audicard-kh
+
 services:
   db:
     image: mysql:8.0
@@ -150,3 +153,7 @@ services:
 
 volumes:
   mysqldata:
+    # Volume criado antes do nome fixo do projeto. Externo: o Compose usa, mas nunca o cria nem apaga (nem com `down -v`).
+    # Instalacao nova: `docker volume create knowledge-hub-main_mysqldata` antes do primeiro `up`.
+    name: knowledge-hub-main_mysqldata
+    external: true
